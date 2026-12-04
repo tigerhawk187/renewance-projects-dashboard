@@ -36,6 +36,12 @@ def api(path, body, _attempt=1):
             print("RETRY %s after HTTP %s (attempt %d)" % (path, e.code, _attempt))
             time.sleep(min(60, 8 * _attempt))
             return api(path, body, _attempt + 1)
+        # Non-transient (e.g. 401/403): log Quickbase's reason so the Actions
+        # log says why (revoked token, no app access, Cloudflare block, etc.).
+        try: detail = e.read().decode("utf-8", "replace")[:800]
+        except Exception: detail = ""
+        print("QB_HTTP_ERROR %s on %s | server=%s cf-ray=%s | %s" % (
+            e.code, path, e.headers.get("server"), e.headers.get("cf-ray"), detail))
         raise
     except (urllib.error.URLError, TimeoutError) as e:
         if _attempt < 5:

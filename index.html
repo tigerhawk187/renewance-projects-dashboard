@@ -35,6 +35,8 @@
   .card.idle{opacity:.7}.card.idle:hover{opacity:1}
   .nodr{font-size:10.5px;color:var(--amber);border:1px solid rgba(224,168,61,.45);border-radius:999px;padding:2px 8px;white-space:nowrap}
   .tlrow.idle .tlbar{opacity:.4}.tlrow.idle .tllabel{color:var(--ink-faint)}
+  .stale{margin:14px 0 0;background:rgba(224,93,93,.12);border:1px solid rgba(224,93,93,.45);color:var(--ink);border-radius:10px;padding:10px 14px;font-size:13px;line-height:1.5}
+  .stale b{color:var(--red)}
   .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
   .seg{display:flex;background:var(--panel2);border:1px solid var(--line);border-radius:9px;overflow:hidden}
   .seg button{background:transparent;color:var(--ink-dim);border:0;padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit}
@@ -129,10 +131,11 @@
     <div class="sources">
       <div class="seg" id="viewseg"><button data-view="cards" class="on">Cards</button><button data-view="timeline">Timeline</button></div>
       <button class="themebtn" id="themeBtn">Light</button>
-      <span class="src"><span class="dot ok"></span>Lift (Quickbase) · live</span>
+      <span class="src"><span class="dot off"></span>Lift (Quickbase) · retired Dec 4</span>
       <a class="src" href="https://docs.craft.do/editor/d/251a6f03-39a1-a67e-c789-e83e370ae8b0/867bb73e-153e-daed-20b4-931848735f2d" target="_blank" style="text-decoration:none"><span class="dot ok"></span>Customer complaints (Craft, daily)</a>
     </div>
   </header>
+  <div class="stale" id="stale" hidden></div>
   <div class="note"><strong>Active now = a daily report or hours logged in Lift in the last 14 days.</strong> Everything else sits in Idle below and moves back to Active on its own the next time it's worked. Hours and expense spend are Lift actuals; where an agreement is on file, burn bars compare them to the contracted budget. Open a card for the contract panel, terms, and milestones.</div>
   <div class="summary" id="summary"></div>
   <div class="controls">
@@ -191,7 +194,15 @@ function within(d,n){ const x=daysSince(d); return x!==null&&x<=n; }
 function isActive(p){ return within(p.lastReport,ACTIVE_DAYS)||within(p.lastWorked,ACTIVE_DAYS); }
 function noDailyReport(p){ return within(p.lastWorked,ACTIVE_DAYS)&&!within(p.lastReport,ACTIVE_DAYS); }
 function chipClass(s){return (s||"").replace(/[^A-Za-z]/g,"");}
-function daysSince(d){ if(!d) return null; const t=(Date.now()-new Date(d).getTime())/86400000; return Math.floor(t); }
+// Day counts are measured from the data snapshot, not the viewer's clock, so a
+// frozen snapshot stays accurate "as of" its pull instead of drifting to Idle.
+// If the activity feed itself went quiet (no daily report or hours for 7+ days
+// before the pull), measure from the last recorded activity instead.
+const DATA_TS=(()=>{ const u=Date.parse(String((RAW.meta||{}).updated||"").replace(" UTC","Z").replace(" ","T")); return isNaN(u)?Date.now():u; })();
+const LAST_ACT_TS=RAW.projects.reduce((m,p)=>{ for(const k of ["lastReport","lastWorked"]){ const t=p[k]?Date.parse(p[k]):NaN; if(!isNaN(t)&&t>m&&t<=DATA_TS+86400000) m=t; } return m; },0);
+const FEED_DRY=LAST_ACT_TS>0&&(DATA_TS-LAST_ACT_TS)>7*86400000;
+const REF_NOW=FEED_DRY?LAST_ACT_TS+86400000:DATA_TS;
+function daysSince(d){ if(!d) return null; const t=(REF_NOW-new Date(d).getTime())/86400000; return Math.floor(t); }
 function isDiscrete(p){ return (p.status==="In Progress"||p.status==="Scheduled") && p.labor.assignedHours>0; }
 function burnRag(p){ const lb=laborBurn(p); return lb?ragOf(lb.pct):null; }
 function agFor(p){ return (window.AGREEMENTS||{})[p.code]; }
@@ -378,6 +389,12 @@ try{view=localStorage.getItem('rdash-view')||'cards';}catch(e){}
 document.querySelectorAll('#viewseg button').forEach(b=>b.classList.toggle('on',b.dataset.view===view));
 document.querySelectorAll('#viewseg button').forEach(b=>b.addEventListener('click',()=>{view=b.dataset.view;document.querySelectorAll('#viewseg button').forEach(x=>x.classList.toggle('on',x.dataset.view===view));try{localStorage.setItem('rdash-view',view);}catch(e){}renderGrid();}));
 $("#subline").textContent="Live snapshot from Lift · Updated "+RAW.meta.updated+" · "+RAW.meta.counts.customer+" customer projects";
+(function(){ const ageH=(Date.now()-DATA_TS)/3600000; if(ageH<=36&&!FEED_DRY) return; const el=$("#stale"); el.hidden=false;
+  const days=n=>n+(n===1?" day":" days"), asOf=new Date(FEED_DRY?LAST_ACT_TS:DATA_TS).toISOString().slice(0,10);
+  let msg="<b>Data frozen.</b> Last refreshed "+RAW.meta.updated+" ("+days(Math.max(0,Math.floor(ageH/24)))+" ago).";
+  msg+=FEED_DRY?" Lift stopped receiving daily reports and hours after "+asOf+" (the ServiceIQ cutover) and was retired Dec 4, 2026.":" Lift (Quickbase) was retired Dec 4, 2026.";
+  msg+=" This board shows the last Lift snapshot, with Active and Idle measured as of "+asOf+", until the ServiceIQ feed is connected.";
+  el.innerHTML=msg; })();
 $("#footer").innerHTML="Source: Lift (Quickbase) projects, statuses, daily reports, time entries, and expenses; contract budgets from the SharePoint Commercial agreements. Active = a daily report or hours logged in the last "+ACTIVE_DAYS+" days. Customer complaints: daily Outlook digest in Craft (link above). Refreshes weekdays early morning CT via GitHub Actions.";
 renderGrid();
 </script>
